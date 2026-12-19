@@ -58,8 +58,63 @@ Click **+** in the sidebar to add a device:
 - **Hik-Connect account (cloud)** — the email/phone and password you use in the
   Hik-Connect mobile app
 
-Click **Save**, then **Connect All**. Cameras appear in the sidebar; click or drag
-them into the grid to start streaming.
+Click **Save**, then **Connect All**. Cameras appear in the sidebar. By default,
+streams in the visible grid start automatically; cameras can also be clicked or
+dragged into grid cells.
+
+## Application settings
+
+The app reads optional preferences from the `settings` object in its config file.
+The defaults are tuned for a standard four-channel DVR: show four cameras in a
+2×2 grid, start their live streams automatically, and use the main (HD) stream.
+Change these settings for DVRs with a different number of channels or for lower
+bandwidth use.
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `max_cameras_per_device` | `4` | Maximum cameras shown per device; `0` means unlimited. |
+| `default_layout` | `2x2` | Initial live-view grid layout. |
+| `auto_start_live` | `true` | Start visible streams when a device connects. |
+| `stream_quality` | `main` | Use the main HD stream; `sub` selects lower bandwidth. |
+| `display_scale` | `1.3` | Qt display scale; `null` uses the platform default. |
+
+Native installs use `~/.hikvision_monitor.json`; Flatpak installs use
+`$XDG_CONFIG_HOME/hik-monitor/devices.json` (normally
+`~/.config/hik-monitor/devices.json`). Existing config files without a `settings`
+object continue to work. The app preserves these preferences when it saves
+device changes.
+
+```json
+{
+  "settings": {
+    "max_cameras_per_device": 4,
+    "default_layout": "2x2",
+    "auto_start_live": true,
+    "stream_quality": "main",
+    "display_scale": 1.3
+  },
+  "devices": []
+}
+```
+
+- `max_cameras_per_device`: show at most this many cameras per device; use `0`
+  to show all discovered cameras.
+- `default_layout`: one of `1x1`, `2x2`, `3x3`, `4x4`, `1+3`, or `1+7`.
+- `auto_start_live`: start visible grid streams when a device connects.
+- `stream_quality`: `main` for HD streams or `sub` for lower bandwidth.
+- `display_scale`: a number from `0.5` to `3.0` (for example, `1.3`); `null`
+  keeps Qt's platform default. The default is `1.3`. An explicitly set
+  `QT_SCALE_FACTOR` environment variable takes precedence over this setting.
+
+Missing or invalid values fall back to the defaults shown above. Restart the app
+after changing `display_scale`.
+
+## App icon
+
+The app icon uses an outdoor bullet-camera SVG from
+[SVG Repo](https://www.svgrepo.com/svg/490031/bullet-camera), marked CC0. The
+repository keeps the downloaded source at `icons/bullet-camera-source.svg`
+and the adapted app icon at `icons/hik-monitor-bullet-camera.svg`.
 
 ## Hik-Connect cloud
 

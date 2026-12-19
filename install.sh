@@ -83,19 +83,29 @@ chmod +x "$INSTALL_DIR/start.sh"
 ok "Launcher created"
 
 # ── 7. Desktop icon ───────────────────────────────────────────
+APP_ID="io.github.manutdsnake.Hik-monitor"
+ICON_NAME="hik-monitor-bullet-camera"
+ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+APP_DIR="$HOME/.local/share/applications"
+APP_DESKTOP="$APP_DIR/$APP_ID.desktop"
 DESKTOP="$HOME/Desktop/Hikvision Monitor.desktop"
-cat > "$DESKTOP" << DFILE
+install -Dm644 "$INSTALL_DIR/icons/$ICON_NAME.svg" "$ICON_DIR/$ICON_NAME.svg"
+mkdir -p "$APP_DIR"
+cat > "$APP_DESKTOP" << DFILE
 [Desktop Entry]
 Version=1.0
 Type=Application
 Name=Hikvision Monitor
 Comment=Hikvision NVR Monitor
 Exec=$INSTALL_DIR/start.sh
-Icon=camera-video
+Icon=$ICON_DIR/$ICON_NAME.svg
+StartupWMClass=$APP_ID
 Terminal=false
 Categories=Video;Network;
 DFILE
+cp "$APP_DESKTOP" "$DESKTOP"
 chmod +x "$DESKTOP"
+chmod 644 "$APP_DESKTOP"
 gio set "$DESKTOP" metadata::trusted true 2>/dev/null || true
 ok "Icon placed to Desktop"
 

@@ -51,8 +51,8 @@ modules:
           /app/share/applications/io.github.manutdsnake.Hik-monitor.desktop
       - install -Dm644 flatpak/io.github.manutdsnake.Hik-monitor.metainfo.xml
           /app/share/metainfo/io.github.manutdsnake.Hik-monitor.metainfo.xml
-      - install -Dm644 flatpak/io.github.manutdsnake.Hik-monitor.svg
-          /app/share/icons/hicolor/scalable/apps/io.github.manutdsnake.Hik-monitor.svg
+      - install -Dm644 icons/hik-monitor-bullet-camera.svg
+          /app/share/icons/hicolor/scalable/apps/hik-monitor-bullet-camera.svg
     sources:
       # For local builds: the working copy. For the Flathub submission, replace
       # with a pinned git source, e.g.:
