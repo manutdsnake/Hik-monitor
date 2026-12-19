@@ -61,6 +61,16 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.0" date="2026-12-19">
+      <description>
+        <p>Improves Hik-Connect stream compatibility and configures the live view for common four-channel DVRs by default.</p>
+        <ul>
+          <li>Supports the reorganized pyezvizapi streaming imports.</li>
+          <li>Starts visible cameras automatically and supports configurable camera count, layout, stream quality, and display scale.</li>
+          <li>Uses a CC0 bullet-camera app icon.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-11-01">
       <description>
         <p>Hik-Connect cloud support and a more flexible live grid.</p>

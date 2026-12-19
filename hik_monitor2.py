@@ -205,7 +205,16 @@ try:
 except Exception as _e:
     print(f'[App] PlayM4 unavailable, SDK streams will use ffmpeg: {_e}')
 
+# Capture Qt's actual plugin directory before OpenCV can override the Qt path.
+# QLibraryInfo works with system PyQt, virtualenv wheels, and Flatpak's BaseApp.
+from PyQt5.QtCore import QLibraryInfo
+_QT_PLUGINS_PATH = QLibraryInfo.location(QLibraryInfo.PluginsPath)
+
 import cv2
+
+if _QT_PLUGINS_PATH and os.path.isdir(os.path.join(_QT_PLUGINS_PATH, 'platforms')):
+    os.environ['QT_QPA_PLATFORM_PLUGIN_PATH'] = _QT_PLUGINS_PATH
+
 import requests
 from requests.auth import HTTPDigestAuth
 
@@ -233,6 +242,42 @@ if os.environ.get('FLATPAK_ID') or os.path.exists('/.flatpak-info'):
     # (~/.var/app/<id>/config). Native installs keep the file above.
     CONFIG_FILE = Path(os.environ.get('XDG_CONFIG_HOME')
                        or Path.home() / '.config') / 'hik-monitor' / 'devices.json'
+
+DEFAULT_APP_SETTINGS = {
+    'max_cameras_per_device': 4,  # 0 means no limit
+    'default_layout': '2x2',
+    'auto_start_live': True,
+    'stream_quality': 'main',   # 'main' (HD) or 'sub' (lower bandwidth)
+    'display_scale': 1.3,       # None keeps Qt/platform default
+}
+GRID_LAYOUTS = ['1x1', '2x2', '3x3', '4x4', '1+3', '1+7']
+
+
+def _normalize_app_settings(settings):
+    """Apply defaults and reject invalid values from the user config file."""
+    out = dict(DEFAULT_APP_SETTINGS)
+    if isinstance(settings, dict):
+        out.update(settings)
+    try:
+        out['max_cameras_per_device'] = max(0, min(64, int(out['max_cameras_per_device'])))
+    except (TypeError, ValueError):
+        out['max_cameras_per_device'] = DEFAULT_APP_SETTINGS['max_cameras_per_device']
+    if out.get('default_layout') not in GRID_LAYOUTS:
+        out['default_layout'] = DEFAULT_APP_SETTINGS['default_layout']
+    if out.get('stream_quality') not in ('main', 'sub'):
+        out['stream_quality'] = DEFAULT_APP_SETTINGS['stream_quality']
+    if not isinstance(out.get('auto_start_live'), bool):
+        out['auto_start_live'] = DEFAULT_APP_SETTINGS['auto_start_live']
+    scale = out.get('display_scale')
+    if scale is not None:
+        try:
+            if isinstance(scale, bool):
+                raise ValueError('display_scale must be numeric')
+            scale = float(scale)
+            out['display_scale'] = scale if 0.5 <= scale <= 3.0 else None
+        except (TypeError, ValueError):
+            out['display_scale'] = None
+    return out
 
 DARK = {
     'bg':       '#0d1117',
@@ -387,10 +432,26 @@ class NVRClient:
         return clients
 
     @staticmethod
-    def save_all(clients):
+    def load_settings():
+        """Load app preferences, keeping existing device-only files compatible."""
+        try:
+            data = json.loads(CONFIG_FILE.read_text()) if CONFIG_FILE.exists() else {}
+            return _normalize_app_settings(data.get('settings', {}))
+        except Exception:
+            return dict(DEFAULT_APP_SETTINGS)
+
+    @staticmethod
+    def save_all(clients, settings=None):
         # Holds credentials → owner-only (0600), and atomic (temp + replace)
         # so a crash mid-write can't leave a truncated file behind.
-        data = json.dumps({'devices': [c.to_dict() for c in clients]}, indent=2)
+        try:
+            old = json.loads(CONFIG_FILE.read_text()) if CONFIG_FILE.exists() else {}
+        except Exception:
+            old = {}
+        app_settings = _normalize_app_settings(
+            settings if settings is not None else old.get('settings', {}))
+        data = json.dumps({'settings': app_settings,
+                           'devices': [c.to_dict() for c in clients]}, indent=2)
         CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + '.tmp')
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -2513,6 +2574,12 @@ class VideoCell(QFrame):
             self.setStyleSheet(f'QFrame {{ background: #0d1117; border: 1px solid {DARK["green"]}44; border-radius: 4px; }}')
 
     def _on_error(self, cid, msg):
+        # A queued error from a worker that was stopped/replaced must not be
+        # applied to the new stream. In particular, a late encryption error
+        # from startup can otherwise reopen the verification dialog after the
+        # code has already been saved and the stream restarted.
+        if self.sender() is not self.worker:
+            return
         if msg == 'NO_SUBSTREAM':
             # Sub-stream not available on this camera → retry with main stream.
             dlog('Cell', f'{self.name} no sub-stream, falling back to main')
@@ -2627,9 +2694,10 @@ class LiveViewTab(QWidget):
     # grid_combo index → number of slots shown ('1×1' shows the selection)
     _SLOT_COUNTS = {1: 4, 2: 9, 3: 16, 4: 4, 5: 8}
 
-    def __init__(self, nvr: NVRClient, parent=None):
+    def __init__(self, nvr: NVRClient, parent=None, settings=None):
         super().__init__(parent)
         self.nvr = nvr
+        self.settings = _normalize_app_settings(settings or {})
         self.cameras = []
         self.cells = {}           # uid → VideoCell, created on demand
         # Grid slots: which camera sits in which cell of the grid. Cells are
@@ -2663,6 +2731,7 @@ class LiveViewTab(QWidget):
 
         self.grid_combo = QComboBox()
         self.grid_combo.addItems(['1×1', '2×2', '3×3', '4×4', '1+3', '1+7'])
+        self.grid_combo.setCurrentIndex(GRID_LAYOUTS.index(self.settings['default_layout']))
         self.grid_combo.setFixedWidth(110)
         self.grid_combo.currentIndexChanged.connect(self._on_grid_changed)
 
@@ -2976,8 +3045,8 @@ class LiveViewTab(QWidget):
         self._audio_player.set_volume(self._live_volume)
 
     def _should_use_sub(self):
-        """Sub-stream for multi-view (saves NVR bandwidth), main for 1×1."""
-        return self.grid_combo.currentIndex() != 0
+        """Use the configured stream quality in every layout."""
+        return self.settings['stream_quality'] == 'sub'
 
     def _update_quality_label(self):
         sub = self._should_use_sub()
@@ -4613,6 +4682,7 @@ class MainWindow(QMainWindow):
         self.resize(1500, 900)
 
         # Load devices
+        self.app_settings = NVRClient.load_settings()
         self.devices = NVRClient.load_all()
         if not self.devices:
             self.devices = [NVRClient(name='NVR 1')]
@@ -4770,7 +4840,7 @@ class MainWindow(QMainWindow):
 
         # Main tabs
         self.tabs = QTabWidget()
-        self.live_tab = LiveViewTab(self.devices[0])
+        self.live_tab = LiveViewTab(self.devices[0], settings=self.app_settings)
         self.pb_tab   = PlaybackTab(self.devices[0])
         self.pb_tab._live_tab_ref = self.live_tab
         self.tabs.addTab(self.live_tab, '  Live View  ')
@@ -5034,6 +5104,11 @@ class MainWindow(QMainWindow):
 
     def _on_cameras_ready(self, nvr, cams):
         """Called on main thread when a device finishes connecting."""
+        # The sidebar and the live/playback tabs should expose only the four
+        # connected channels (camera 1–4), regardless of discovery method.
+        camera_limit = self.app_settings['max_cameras_per_device']
+        if camera_limit:
+            cams = cams[:camera_limit]
         # Assign unique IDs: deviceid_origchannel to avoid collisions
         for c in cams:
             orig_id     = c['id']
@@ -5048,6 +5123,10 @@ class MainWindow(QMainWindow):
         self._all_cameras.extend(cams)
         self._refresh_camera_list()
         self._refresh_device_list()
+        # Once discovery populates the configured grid, start each visible
+        # camera automatically when that preference is enabled.
+        if self.app_settings['auto_start_live']:
+            QTimer.singleShot(250, self.live_tab.start_all)
         total = len(self._all_cameras)
         self.status.showMessage(f'{len(self.devices)} device(s)  |  {total} camera(s)')
 
@@ -5241,6 +5320,11 @@ atexit.register(_cleanup_sdk)
 
 if __name__ == '__main__':
     os.environ['QT_LOGGING_RULES'] = 'qt.qpa.wayland=false'
+    display_scale = NVRClient.load_settings()['display_scale']
+    if display_scale is not None:
+        # Respect an explicit launcher override; otherwise apply config before
+        # QApplication initializes Qt's display scaling.
+        os.environ.setdefault('QT_SCALE_FACTOR', f'{display_scale:g}')
     if DEBUG:
         log('APP', 'Debug logging ON (HIK_DEBUG=1). Stats every 3s.')
     _STATS.start()
@@ -5256,7 +5340,18 @@ if __name__ == '__main__':
             ''.join(traceback.format_exception(exc_type, exc_value, exc_tb)).rstrip())
     sys.excepthook = _excepthook
 
+    app_id = 'io.github.manutdsnake.Hik-monitor'
+    icon_name = 'hik-monitor-bullet-camera'
+    # Wayland reads the app ID during QPA initialization, so set it before the
+    # QApplication instance is created or the dock may use a generic icon.
+    QApplication.setDesktopFileName(app_id)
+    QApplication.setApplicationName(app_id)
     app = QApplication(sys.argv)
+    # Also set the instance properties before creating any windows; some Qt
+    # platform plugins consult the application object when creating surfaces.
+    app.setDesktopFileName(app_id)
+    app.setApplicationName(app_id)
+    app.setApplicationDisplayName('Hikvision Monitor')
     app.setStyleSheet(STYLE)
     app.setStyle('Fusion')
 
@@ -5270,6 +5365,13 @@ if __name__ == '__main__':
     pal.setColor(QPalette.Highlight,  QColor(DARK['accent']))
     app.setPalette(pal)
 
+    icon_path = Path(__file__).resolve().parent / 'icons' / f'{icon_name}.svg'
+    app_icon = QIcon(str(icon_path)) if icon_path.exists() else QIcon.fromTheme(icon_name)
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
+
     win = MainWindow()
+    if not app_icon.isNull():
+        win.setWindowIcon(app_icon)
     win.show()
     sys.exit(app.exec_())

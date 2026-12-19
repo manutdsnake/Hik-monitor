@@ -344,7 +344,7 @@ class HikConnectCloud:
 
     def live_url(self, cam: CloudCamera, stream_type=STREAM_SUB):
         """Build the ysproto:// VTM URL for one camera channel."""
-        from pyezvizapi.stream import build_vtm_url
+        from hik_stream_compat import build_vtm_url
 
         pl = self.request_json('GET', '/v3/userdevices/v1/resources/pagelist',
                                params={'groupId': -1, 'limit': 50, 'offset': 0,
@@ -513,7 +513,7 @@ class _RtpVideoDepacketizer:
         return None
 
     def feed(self, pkt):
-        from pyezvizapi.stream import rtp_payload
+        from hik_stream_compat import rtp_payload
         if len(pkt) < 12:
             return []
         pt = pkt[1] & 0x7F
@@ -735,7 +735,7 @@ class _PsDecryptor:
         return bytes(run[i + 3:i + 3 + 64]) if i >= 0 else b''
 
     def _decrypt_run(self, run):
-        from pyezvizapi.stream import decrypt_hikvision_ps_video
+        from hik_stream_compat import decrypt_hikvision_ps_video
         return decrypt_hikvision_ps_video(
             run, self.key, nalu_header_size=2 if self.codec == 'hevc' else 1)
 
@@ -791,7 +791,7 @@ class CloudLiveStream:
         self._key = _key16(verify_code) if verify_code else None
 
     def start(self, probe_seconds=6.0):
-        from pyezvizapi.stream import VtmStreamClient
+        from hik_stream_compat import VtmStreamClient
         if self.playback:
             url = self.cloud.playback_url(self.cam, *self.playback,
                                           stream_type=self.stream_type)
@@ -832,7 +832,7 @@ class CloudLiveStream:
         return self._ps is None or self._ps.ready
 
     def _media_chunks(self):
-        from pyezvizapi.stream import StreamTransport, VtmChannel, detect_transport
+        from hik_stream_compat import StreamTransport, VtmChannel, detect_transport
         transport = StreamTransport.UNKNOWN
         for pkt in self._vtm.iter_packets():
             if self._closed:
@@ -898,7 +898,16 @@ def open_live(cloud: HikConnectCloud, cam: CloudCamera, sub=True,
                             verify_code=verify_code)
         try:
             return s.start()
-        except (AuthError, EncryptedStreamError):
+        except EncryptedStreamError as e:
+            # Some Hik-Connect devices encrypt their sub-stream differently
+            # from the main stream (or expose an unusable sub-stream). A code
+            # that fails validation on the preferred profile may still be
+            # valid for the other profile, so try it before rejecting the code.
+            if verify_code and e.wrong and st != order[-1]:
+                last = e
+                continue
+            raise
+        except AuthError:
             raise
         except Exception as e:
             last = e
